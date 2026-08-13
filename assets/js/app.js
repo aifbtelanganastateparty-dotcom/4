@@ -24,6 +24,99 @@
     }
   };
 
+  // GitHub Pages can host the visual product demo but cannot run PHP, payment
+  // webhooks, or secure provider calls. docs/index.html turns this flag on so
+  // the Pages version remains clearly non-billable and still feels interactive.
+  const STATIC_DEMO = Boolean(window.AURALIS_STATIC_DEMO);
+  const STATIC_USER_KEY = 'auralis_pages_preview_user_v1';
+
+  function staticPreviewUser() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(STATIC_USER_KEY) || 'null');
+      if (!stored || typeof stored !== 'object') return null;
+      return {
+        ...stored,
+        usage: stored.usage || { used: 0, limit: 6, remaining: 6, period: 'day' },
+        plan: 'free',
+        plan_name: 'Explorer',
+        subscription_status: 'preview',
+        has_billing_portal: false
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveStaticPreviewUser(user) {
+    try { localStorage.setItem(STATIC_USER_KEY, JSON.stringify(user)); } catch (_) { /* local storage is optional */ }
+  }
+
+  function staticAuthPayload(user = staticPreviewUser()) {
+    return {
+      ok: true,
+      authenticated: Boolean(user),
+      user,
+      csrf_token: 'github-pages-preview',
+      demo_mode: true,
+      providers: fallbackPayload.providers,
+      plans: fallbackPayload.plans
+    };
+  }
+
+  function staticPreviewAnswer(prompt, providers, style) {
+    const focus = String(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 260);
+    const names = providers.map(id => fallbackPayload.providers.find(provider => provider.id === id)?.label || id).join(', ');
+    return `## GitHub Pages preview\n\nYou asked: **${focus}**\n\nThis is a visual, non-billable demo of the Auralis response flow. On the hosted PHP version, ${names || 'your selected models'} independently draft an answer and the configured editor combines their strongest insights.\n\n### What the live answer is designed to deliver\n\n- A direct answer tailored to the request\n- Important trade-offs and assumptions\n- A practical next step instead of a pile of disconnected drafts\n\n**Selected response style:** ${style || 'Balanced'}\n\nDeploy the PHP app to Hostinger and add provider keys to replace this preview with real multi-model output.`;
+  }
+
+  async function staticPagesApi(path, options = {}) {
+    const action = new URL(path, window.location.href).searchParams.get('action') || '';
+    if (path.includes('auth.php')) {
+      if (action === 'me') return staticAuthPayload();
+      if (action === 'logout') {
+        try { localStorage.removeItem(STATIC_USER_KEY); } catch (_) { /* optional */ }
+        return staticAuthPayload(null);
+      }
+      if (action === 'register' || action === 'login') {
+        const body = options.body || {};
+        const email = String(body.email || 'preview@auralis.app').trim();
+        const name = String(body.name || email.split('@')[0] || 'Preview user').trim();
+        const user = {
+          id: 'github-pages-preview', name, email, created_at: new Date().toISOString(),
+          plan: 'free', plan_name: 'Explorer', subscription_status: 'preview',
+          usage: { used: 0, limit: 6, remaining: 6, period: 'day' }, has_billing_portal: false
+        };
+        saveStaticPreviewUser(user);
+        return staticAuthPayload(user);
+      }
+    }
+    if (path.includes('chat.php')) {
+      const user = staticPreviewUser();
+      if (!user) throw new ApiError('Create a preview account to try the GitHub Pages demo.', 401, 'authentication_required');
+      const body = options.body || {};
+      const chosen = Array.isArray(body.providers) && body.providers.length ? body.providers : ['openai'];
+      const used = Math.min(user.usage.limit, Number(user.usage.used || 0) + 1);
+      user.usage = { ...user.usage, used, remaining: Math.max(0, user.usage.limit - used) };
+      saveStaticPreviewUser(user);
+      return {
+        ok: true,
+        answer: staticPreviewAnswer(body.prompt, chosen, body.style),
+        mode: 'Static preview synthesis',
+        demo: true,
+        models: chosen.map(id => {
+          const provider = fallbackPayload.providers.find(item => item.id === id);
+          return { id, label: provider?.label || id, model: 'Preview engine', status: 'preview', duration_ms: 0 };
+        }),
+        usage: user.usage,
+        latency_ms: 0
+      };
+    }
+    if (path.includes('checkout.php') || path.includes('portal.php')) {
+      throw new ApiError('Payments are available only after the PHP app is deployed to Hostinger with Stripe configured.', 503, 'static_preview');
+    }
+    throw new ApiError('That action is not available in the static GitHub Pages preview.', 404, 'static_preview');
+  }
+
   const state = {
     csrf: '',
     user: null,
@@ -207,6 +300,7 @@
   }
 
   async function api(path, options = {}) {
+    if (STATIC_DEMO) return staticPagesApi(path, options);
     const method = options.method || 'GET';
     const headers = { Accept: 'application/json', ...(options.headers || {}) };
     const request = { method, headers, credentials: 'same-origin' };
@@ -260,7 +354,7 @@
     renderPricing();
     renderThreads();
     elements.demoIndicator.hidden = !state.demo;
-    if (state.backendAvailable) elements.systemStatus.textContent = state.demo ? 'Preview workspace' : 'Secure workspace';
+    if (state.backendAvailable) elements.systemStatus.textContent = STATIC_DEMO ? 'Static Pages preview' : (state.demo ? 'Preview workspace' : 'Secure workspace');
   }
 
   function renderIdentity() {
@@ -351,6 +445,7 @@
       let disabled = '';
       if (isCurrent) { label = 'Current plan'; disabled = 'disabled'; }
       else if (id === 'free') { label = user ? 'Current access' : 'Start free'; }
+      else if (STATIC_DEMO) { label = 'Hosted app only'; disabled = 'disabled'; }
       else if (!plan.checkout_available) { label = 'Connect Stripe first'; disabled = 'disabled'; }
       else { label = `Choose ${plan.name}`; }
       return `<article class="price-card ${featured ? 'is-featured' : ''} ${isCurrent ? 'is-current' : ''}">

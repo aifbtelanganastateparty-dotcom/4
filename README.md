@@ -142,6 +142,17 @@ A successful Checkout session includes the authenticated Auralis user ID in Stri
 
 > The code is payment-ready, but no one can legally or technically create your Stripe account, accept its terms, or add your private Stripe keys for you. Do those dashboard steps before making the checkout buttons public.
 
+## GitHub Pages preview
+
+A static, non-billable product preview lives in the `docs/` folder. It is designed for GitHub Pages and is intentionally separate from the PHP production app:
+
+- It shows the full interface and supports local browser-only preview interactions.
+- It is visibly labelled as a GitHub Pages demo.
+- It **does not** call an LLM, create Stripe Checkout sessions, store accounts on a server, or accept payments.
+- The real AI, account, and billing flow remains the PHP app deployed to Hostinger.
+
+When GitHub Pages is configured to serve the `/docs` directory from the `arena/019ffab6-4` branch, it can be safely shared as a design/product demo without exposing secrets.
+
 ## 3. Deploy to Hostinger shared hosting
 
 1. In Hostinger hPanel, use PHP **8.1+** (8.2+ recommended) and ensure these extensions are enabled: `curl`, `openssl`, `json`, and `mbstring` (the app has a fallback for basic string handling, but mbstring is recommended).
