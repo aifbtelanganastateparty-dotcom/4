@@ -1,0 +1,7 @@
+# Local secrets and runtime data
+config.php
+auralis-config.php
+storage/*.json
+storage/*.log
+!storage/.htaccess
+!storage/index.html
