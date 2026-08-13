@@ -19,6 +19,8 @@ It is intentionally built with **HTML, CSS, vanilla JavaScript, and PHP only**�
 - Stripe Billing Portal link for existing subscribers.
 - Signed Stripe webhook handler for subscription lifecycle updates.
 - Flat JSON storage with file locks: easy to use on shared hosting and protected with `.htaccess` in the included default layout.
+- Modern editorial UI with a **light / dark theme system** (remembered per browser), animated aurora background, glass surfaces, and a gradient-lit composer.
+- Progressive answer reveal with a typing caret, staged "drafting → comparing → refining" progress, per-answer **regenerate** and **copy** actions, per-model timing pills, thread-by-thread local history with delete, and toast progress bars.
 - Starter Terms and Privacy pages with clear placeholders to complete before launch.
 - Hostinger-focused deployment and launch instructions below.
 

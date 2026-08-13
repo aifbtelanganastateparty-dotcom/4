@@ -5,6 +5,8 @@
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
   const HISTORY_KEY = 'auralis_private_threads_v1';
   const SELECTED_KEY = 'auralis_selected_models_v1';
+  const THEME_KEY = 'auralis_theme_v1';
+  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const fallbackPayload = {
     authenticated: false,
@@ -160,6 +162,7 @@
     composer: $('#composerForm'),
     send: $('#sendButton'),
     style: $('#styleSelect'),
+    charCount: $('#charCount'),
     intro: $('#introPanel'),
     feed: $('#messageFeed'),
     stage: $('#conversationStage'),
@@ -198,8 +201,34 @@
     pricingGrid: $('#pricingGrid'),
     manageBillingRow: $('#manageBillingRow'),
     manageBillingButton: $('#manageBillingButton'),
-    toastRegion: $('#toastRegion')
+    toastRegion: $('#toastRegion'),
+    themeToggle: $('#themeToggle'),
+    themeToggleSidebar: $('#themeToggleSidebar'),
+    thinkingCard: null,
+    thinkingStage: null,
+    thinkingDetail: null
   };
+
+  /* ---------- Theme ---------- */
+
+  function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#10111c' : '#f3f2ed');
+    try { localStorage.setItem(THEME_KEY, theme); } catch (_) { /* optional */ }
+  }
+
+  function toggleTheme() {
+    const next = currentTheme() === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    toast(next === 'dark' ? 'Dark studio engaged. Your eyes can relax.' : 'Light studio restored.', 'info', 2600);
+  }
+
+  /* ---------- Utilities ---------- */
 
   function escapeHtml(value) {
     return String(value ?? '')
@@ -295,7 +324,7 @@
     elements.threadList.innerHTML = state.threads.map(thread => {
       const date = new Date(thread.updatedAt);
       const time = Number.isNaN(date.valueOf()) ? '' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-      return `<button class="thread-item ${thread.id === state.activeThreadId ? 'is-current' : ''}" type="button" data-thread-id="${escapeHtml(thread.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17.5 3.8 20l.9-3.8A7.5 7.5 0 1 1 19.5 13c0 4.1-3.4 7.5-7.5 7.5H7Z"/></svg><span>${escapeHtml(thread.title)}<small>${escapeHtml(time)}</small></span></button>`;
+      return `<div class="thread-row"><button class="thread-item ${thread.id === state.activeThreadId ? 'is-current' : ''}" type="button" data-thread-id="${escapeHtml(thread.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17.5 3.8 20l.9-3.8A7.5 7.5 0 1 1 19.5 13c0 4.1-3.4 7.5-7.5 7.5H7Z"/></svg><span>${escapeHtml(thread.title)}<small>${escapeHtml(time)}</small></span></button><button class="thread-delete" type="button" data-delete-thread="${escapeHtml(thread.id)}" aria-label="Delete thread"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2m-8 0 1 13h8l1-13"/></svg></button></div>`;
     }).join('');
   }
 
@@ -449,6 +478,7 @@
       else if (!plan.checkout_available) { label = 'Connect Stripe first'; disabled = 'disabled'; }
       else { label = `Choose ${plan.name}`; }
       return `<article class="price-card ${featured ? 'is-featured' : ''} ${isCurrent ? 'is-current' : ''}">
+        ${featured ? '<span class="price-ribbon">POPULAR</span>' : ''}
         <span class="eyebrow">${featured ? 'MOST POPULAR' : id.toUpperCase()}</span>
         <h3>${escapeHtml(plan.name)}</h3>
         <div class="price-tag">${escapeHtml(plan.price)}<small>${escapeHtml(plan.cadence)}</small></div>
@@ -497,9 +527,86 @@
     return html || '<p>No response text was returned.</p>';
   }
 
+  function formatMs(ms) {
+    const value = Number(ms || 0);
+    if (!value) return '';
+    return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${value}ms`;
+  }
+
   function traceHtml(models = []) {
     if (!models.length) return '';
-    return models.map(model => `<span class="trace-pill ${escapeHtml(model.status || '')}"><i></i>${escapeHtml(model.label || model.id || 'Model')}</span>`).join('');
+    return models.map(model => {
+      const duration = formatMs(model.duration_ms);
+      return `<span class="trace-pill ${escapeHtml(model.status || '')}" title="${escapeHtml(model.model || model.label || '')}"><i></i>${escapeHtml(model.label || model.id || 'Model')}${duration ? `<b>· ${escapeHtml(duration)}</b>` : ''}</span>`;
+    }).join('');
+  }
+
+  const THINKING_STAGES = [
+    { title: 'Gathering independent perspectives…', detail: 'Each selected model is drafting its own answer.' },
+    { title: 'Drafts are in…', detail: 'Weighing the strongest points side by side.' },
+    { title: 'Refining the final answer…', detail: 'One clear response, almost ready.' }
+  ];
+
+  let thinkingCycle = null;
+  let thinkingStageIndex = 0;
+
+  function startThinkingCycle() {
+    thinkingStageIndex = 0;
+    stopThinkingCycle();
+    thinkingCycle = window.setInterval(() => {
+      thinkingStageIndex = (thinkingStageIndex + 1) % THINKING_STAGES.length;
+      if (elements.thinkingStage && elements.thinkingDetail) {
+        elements.thinkingStage.classList.add('fade');
+        elements.thinkingDetail.classList.add('fade');
+        window.setTimeout(() => {
+          if (!elements.thinkingStage || !elements.thinkingDetail) return;
+          elements.thinkingStage.textContent = THINKING_STAGES[thinkingStageIndex].title;
+          elements.thinkingDetail.textContent = THINKING_STAGES[thinkingStageIndex].detail;
+          elements.thinkingStage.classList.remove('fade');
+          elements.thinkingDetail.classList.remove('fade');
+        }, 240);
+      }
+    }, 3400);
+  }
+
+  function stopThinkingCycle() {
+    if (thinkingCycle) {
+      window.clearInterval(thinkingCycle);
+      thinkingCycle = null;
+    }
+  }
+
+  let activeReveal = null;
+
+  function stopReveal() {
+    if (activeReveal) {
+      window.clearInterval(activeReveal);
+      activeReveal = null;
+    }
+  }
+
+  function revealAnswer(contentEl, fullMarkdown, index) {
+    stopReveal();
+    if (prefersReducedMotion || !fullMarkdown) {
+      contentEl.innerHTML = markdownToHtml(fullMarkdown);
+      return;
+    }
+    contentEl.classList.add('is-revealing');
+    const targetLength = fullMarkdown.length;
+    // Keep the reveal lively without dragging on long answers.
+    const chunk = Math.max(4, Math.ceil(targetLength / 90));
+    let cursor = 0;
+    const nearBottom = () => elements.stage.scrollHeight - elements.stage.scrollTop - elements.stage.clientHeight < 90;
+    activeReveal = window.setInterval(() => {
+      cursor += chunk;
+      contentEl.innerHTML = markdownToHtml(fullMarkdown.slice(0, cursor));
+      if (nearBottom()) elements.stage.scrollTop = elements.stage.scrollHeight;
+      if (cursor >= targetLength) {
+        contentEl.innerHTML = markdownToHtml(fullMarkdown);
+        contentEl.classList.remove('is-revealing');
+        stopReveal();
+      }
+    }, 24);
   }
 
   function renderMessages() {
@@ -509,33 +616,71 @@
         return `<div class="message-item message-user"><div class="user-bubble">${escapeHtml(message.content)}</div></div>`;
       }
       if (message.role === 'error') {
-        return `<div class="message-item"><div class="assistant-card"><div class="assistant-topline"><div class="assistant-identity"><span class="assistant-sigil">!</span><span><strong>Something paused the flow</strong><small>Your request was not charged</small></span></div></div><div class="answer-content"><p>${escapeHtml(message.content)}</p></div></div></div>`;
+        return `<div class="message-item"><div class="assistant-card"><div class="assistant-topline"><div class="assistant-identity"><span class="assistant-sigil error">!</span><span><strong>Something paused the flow</strong><small>Your request was not charged</small></span></div></div><div class="answer-content"><p>${escapeHtml(message.content)}</p></div></div></div>`;
       }
       const mode = message.mode || 'Refined synthesis';
       const preview = message.demo ? ' · Preview' : '';
-      return `<article class="message-item assistant-card"><div class="assistant-topline"><div class="assistant-identity"><span class="assistant-sigil">A</span><span><strong>Auralis</strong><small>${escapeHtml(mode)}${preview}</small></span></div><div class="model-trace">${traceHtml(message.models)}</div></div><div class="answer-content">${markdownToHtml(message.content)}</div><div class="assistant-footer"><span>${message.latency ? `${Math.max(1, Math.round(message.latency / 100) / 10)}s response` : message.demo ? 'Safe configuration preview' : 'Synthesis complete'}</span><button type="button" data-copy-message="${index}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="10" height="10" rx="1"/><path d="M15 9V5H5v10h4"/></svg>Copy answer</button></div></article>`;
+      const isLast = index === state.messages.length - 1;
+      return `<article class="message-item assistant-card"><div class="assistant-topline"><div class="assistant-identity"><span class="assistant-sigil">A</span><span><strong>Auralis</strong><small>${escapeHtml(mode)}${preview}</small></span></div><div class="model-trace">${traceHtml(message.models)}</div></div><div class="answer-content" data-reveal-target="${index}"></div><div class="assistant-footer"><span>${message.latency ? `${Math.max(1, Math.round(message.latency / 100) / 10)}s response` : message.demo ? 'Safe configuration preview' : 'Synthesis complete'}</span><div class="assistant-actions"><button type="button" data-regen-index="${index}" ${state.busy ? 'disabled' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>Regenerate</button><button type="button" data-copy-message="${index}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="10" height="10" rx="1"/><path d="M15 9V5H5v10h4"/></svg>Copy</button></div></div></article>`;
     });
     if (state.busy) {
-      cards.push('<div class="message-item thinking-card" id="thinkingCard"><span class="thinking-orb"></span><span class="thinking-copy"><strong>Gathering independent perspectives…</strong><small>Drafting, comparing, and preparing one stronger answer.</small></span></div>');
+      cards.push(`<div class="message-item thinking-card" id="thinkingCard"><span class="thinking-orb"></span><span class="thinking-copy"><strong id="thinkingStage">${THINKING_STAGES[0].title}</strong><small id="thinkingDetail">${THINKING_STAGES[0].detail}</small></span></div>`);
     }
     elements.feed.innerHTML = cards.join('');
+
+    if (state.busy) {
+      elements.thinkingCard = $('#thinkingCard');
+      elements.thinkingStage = $('#thinkingStage');
+      elements.thinkingDetail = $('#thinkingDetail');
+      startThinkingCycle();
+    } else {
+      elements.thinkingCard = null;
+      elements.thinkingStage = null;
+      elements.thinkingDetail = null;
+      stopThinkingCycle();
+    }
+
+    // Reveal freshly generated answers; leave re-rendered history fully rendered.
+    const last = state.messages[state.messages.length - 1];
+    if (!state.busy && last && last.role === 'assistant' && last.fresh) {
+      last.fresh = false;
+      const target = $(`[data-reveal-target="${state.messages.length - 1}"]`, elements.feed);
+      if (target) revealAnswer(target, last.content, state.messages.length - 1);
+    } else {
+      $$('[data-reveal-target]', elements.feed).forEach(target => {
+        const message = state.messages[Number(target.dataset.revealTarget)];
+        if (message && message.role === 'assistant') target.innerHTML = markdownToHtml(message.content);
+      });
+    }
     requestAnimationFrame(() => { elements.stage.scrollTop = elements.stage.scrollHeight; });
+  }
+
+  function updateCharCount() {
+    if (!elements.charCount) return;
+    const length = elements.prompt.value.length;
+    const limit = Number(elements.prompt.getAttribute('maxlength')) || 12000;
+    elements.charCount.textContent = `${length.toLocaleString()} / ${limit.toLocaleString()}`;
+    elements.charCount.classList.toggle('is-near-limit', length > limit * 0.85);
   }
 
   function autoGrowTextarea() {
     elements.prompt.style.height = 'auto';
-    elements.prompt.style.height = `${Math.min(elements.prompt.scrollHeight, 150)}px`;
+    elements.prompt.style.height = `${Math.min(elements.prompt.scrollHeight, 160)}px`;
+    updateCharCount();
   }
 
   function toast(message, kind = 'info', duration = 4300) {
     const node = document.createElement('div');
     node.className = `toast ${kind}`;
     node.textContent = message;
+    const bar = document.createElement('i');
+    bar.className = 'toast-bar';
+    bar.style.animationDuration = `${duration}ms`;
+    node.appendChild(bar);
     elements.toastRegion.appendChild(node);
     window.setTimeout(() => {
-      node.style.opacity = '0';
-      node.style.transform = 'translateY(6px)';
-      window.setTimeout(() => node.remove(), 180);
+      node.classList.add('is-leaving');
+      window.setTimeout(() => node.remove(), 190);
     }, duration);
   }
 
@@ -632,6 +777,13 @@
     }
   }
 
+  function setSendButton(thinking) {
+    elements.send.classList.toggle('is-thinking', Boolean(thinking));
+    elements.send.innerHTML = thinking
+      ? '<span>Thinking</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>'
+      : '<span>Refine</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>';
+  }
+
   async function submitPrompt() {
     const prompt = elements.prompt.value.trim();
     if (!prompt || state.busy) return;
@@ -651,7 +803,7 @@
     autoGrowTextarea();
     state.busy = true;
     elements.send.disabled = true;
-    elements.send.innerHTML = '<span>Thinking</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>';
+    setSendButton(true);
     renderMessages();
 
     try {
@@ -665,7 +817,8 @@
         models: response.models || [],
         mode: response.mode,
         demo: Boolean(response.demo),
-        latency: response.latency_ms || 0
+        latency: response.latency_ms || 0,
+        fresh: true
       });
       updateUserUsage(response.usage);
       saveActiveThread();
@@ -683,9 +836,26 @@
     } finally {
       state.busy = false;
       elements.send.disabled = false;
-      elements.send.innerHTML = '<span>Refine</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>';
+      setSendButton(false);
       renderMessages();
     }
+  }
+
+  async function regenerate(messageIndex) {
+    if (state.busy) return;
+    // Find the user message that directly precedes this answer.
+    let source = null;
+    let sourceIndex = -1;
+    for (let i = messageIndex - 1; i >= 0; i--) {
+      if (state.messages[i]?.role === 'user') { source = state.messages[i]; sourceIndex = i; break; }
+    }
+    if (!source || sourceIndex < 0) return;
+    // Drop the user message and everything after it, then re-run so the
+    // conversation reads cleanly with exactly one copy of the request.
+    state.messages = state.messages.slice(0, sourceIndex);
+    elements.prompt.value = source.content;
+    autoGrowTextarea();
+    await submitPrompt();
   }
 
   function chooseProvider(providerId) {
@@ -716,11 +886,24 @@
 
   function newThread() {
     if (state.busy) return;
+    stopReveal();
     state.messages = [];
     state.activeThreadId = null;
     renderMessages();
     closePanels();
     elements.prompt.focus();
+  }
+
+  function deleteThread(threadId) {
+    state.threads = state.threads.filter(thread => thread.id !== threadId);
+    writeThreads();
+    if (state.activeThreadId === threadId) {
+      state.activeThreadId = null;
+      state.messages = [];
+      renderMessages();
+    }
+    renderThreads();
+    toast('Thread removed from this browser.', 'success', 2600);
   }
 
   async function startCheckout(planId) {
@@ -767,6 +950,7 @@
     try {
       const payload = await api('api/auth.php?action=logout', { method: 'POST', body: {} });
       useAuthPayload(payload);
+      stopReveal();
       state.messages = [];
       state.activeThreadId = null;
       renderMessages();
@@ -795,15 +979,25 @@
     });
     elements.clearHistory.addEventListener('click', () => {
       state.threads = [];
+      state.activeThreadId = null;
+      state.messages = [];
       writeThreads();
       renderThreads();
+      renderMessages();
       toast('Local history cleared from this browser.', 'success');
     });
     elements.threadList.addEventListener('click', event => {
+      const deleteTarget = event.target.closest('[data-delete-thread]');
+      if (deleteTarget) {
+        event.stopPropagation();
+        deleteThread(deleteTarget.dataset.deleteThread);
+        return;
+      }
       const button = event.target.closest('[data-thread-id]');
       if (!button || state.busy) return;
       const thread = state.threads.find(item => item.id === button.dataset.threadId);
       if (!thread) return;
+      stopReveal();
       state.activeThreadId = thread.id;
       state.messages = thread.messages;
       renderThreads();
@@ -815,6 +1009,11 @@
       if (button) chooseProvider(button.dataset.provider);
     });
     elements.feed.addEventListener('click', async event => {
+      const regenButton = event.target.closest('[data-regen-index]');
+      if (regenButton && !state.busy) {
+        await regenerate(Number(regenButton.dataset.regenIndex));
+        return;
+      }
       const button = event.target.closest('[data-copy-message]');
       if (!button) return;
       const message = state.messages[Number(button.dataset.copyMessage)];
@@ -822,7 +1021,8 @@
       try {
         await navigator.clipboard.writeText(message.content);
         button.lastChild.textContent = 'Copied';
-        window.setTimeout(() => { if (button.lastChild) button.lastChild.textContent = 'Copy answer'; }, 1400);
+        toast('Answer copied to your clipboard.', 'success', 2200);
+        window.setTimeout(() => { if (button.lastChild) button.lastChild.textContent = 'Copy'; }, 1400);
       } catch (_) {
         toast('Copy is unavailable in this browser.', 'error');
       }
@@ -869,6 +1069,9 @@
     });
     $$('.modal-close').forEach(button => button.addEventListener('click', closeModal));
     elements.backdrop.addEventListener('click', () => { closeModal(); closePanels(); });
+
+    elements.themeToggle?.addEventListener('click', toggleTheme);
+    elements.themeToggleSidebar?.addEventListener('click', toggleTheme);
 
     elements.openSidebar?.addEventListener('click', () => openPanel('sidebar'));
     elements.closeSidebar?.addEventListener('click', closePanels);
