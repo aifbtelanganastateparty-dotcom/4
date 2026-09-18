@@ -1,0 +1,16 @@
+{
+  "name": "auralis-dev-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Developer-only preview server that runs the Auralis PHP app through WebAssembly PHP, so no local PHP install is needed.",
+  "type": "module",
+  "scripts": {
+    "start": "node serve.mjs"
+  },
+  "dependencies": {
+    "php-cgi-wasm": "^0.1.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

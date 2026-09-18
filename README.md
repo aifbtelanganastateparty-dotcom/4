@@ -174,6 +174,21 @@ php -S 0.0.0.0:8080
 
 Open `http://localhost:8080`. With `demo_mode` set to `true`, account creation and the preview workflow work without billable provider calls. Do not expose that local server publicly.
 
+### Running the app without PHP installed
+
+`tools/` contains a development-only preview server that boots this same PHP app
+through a WebAssembly PHP-CGI runtime hosted by Node.js:
+
+```bash
+npm --prefix tools install
+npm --prefix tools start        # http://localhost:8080
+```
+
+It mounts the checkout read/write, so a fresh clone starts in the app's
+non-billable preview mode and `storage/*.json` behaves as it does on hosting.
+See `tools/README.md` for options. It is development tooling only: do not upload
+`tools/` to production and never expose the preview server publicly.
+
 ## How a customer request flows
 
 ```text

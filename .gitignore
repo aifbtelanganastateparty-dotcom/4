@@ -5,3 +5,7 @@ storage/*.json
 storage/*.log
 !storage/.htaccess
 !storage/index.html
+
+# Developer preview server runtime (tools/serve.mjs)
+.runtime/
+tools/node_modules/
